@@ -285,6 +285,41 @@ textarea.note-input:focus { border-color: var(--primary); }
 .tip-info .tip-icon { }
 .tip-info .tip-text { color: var(--text-secondary); }
 .tip-tip .tip-icon { }
+
+/* Duration input */
+.duration-input-row { display: flex; align-items: center; gap: 12px; }
+.duration-input-row input[type="number"] {
+  width: 80px; padding: 10px; text-align: center;
+  border: 1.5px solid var(--border); border-radius: var(--radius-sm);
+  font-size: 20px; font-weight: 700; color: var(--primary);
+  outline: none; -moz-appearance: textfield; background: var(--bg);
+}
+.duration-input-row input[type="number"]::-webkit-inner-spin-button,
+.duration-input-row input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none; margin: 0;
+}
+.duration-btn {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 1.5px solid var(--border); background: var(--card);
+  font-size: 20px; font-weight: 600; color: var(--text);
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  user-select: none; transition: background 0.15s, transform 0.1s;
+}
+.duration-btn:active { background: var(--bg); transform: scale(0.92); }
+.duration-unit { font-size: 14px; color: var(--text-secondary); min-width: 30px; }
+
+/* Zone chart */
+.zone-section { margin-bottom: 4px; }
+.zone-label { font-size: 13px; font-weight: 500; margin-bottom: 4px; color: var(--text-secondary); }
+.zone-hint { font-size: 13px; text-align: center; margin-top: 4px; font-weight: 500; }
+.zone-hint.good { color: var(--success); }
+.zone-hint.warn { color: var(--warning); }
+.zone-hint.bad { color: var(--danger); }
+.zone-chart { width: 100%; height: 100px; display: block; }
+.zone-percentile { font-size: 12px; text-align: center; color: #999; margin-top: 2px; }
+
+/* Stats 4-col grid */
+.stats-summary-4 { grid-template-columns: repeat(4, 1fr); }
 </style>
 </head>
 <body>
@@ -337,6 +372,21 @@ textarea.note-input:focus { border-color: var(--primary); }
       </div>
     </div>
     <div class="form-group">
+      <label>今日总时长 <span class="unit">(分钟，含多次总计)</span></label>
+      <div class="duration-input-row">
+        <button class="duration-btn" id="durationMinus">−1</button>
+        <input type="number" id="durationInput" min="0" max="180" value="10" inputmode="numeric" pattern="[0-9]*">
+        <button class="duration-btn" id="durationPlus">+1</button>
+        <span class="slider-val" id="durationDisplay">10</span>
+        <span class="duration-unit">分钟</span>
+      </div>
+      <div class="slider-labels" style="margin-top:4px;">
+        <span>&lt;2分 · 过快</span>
+        <span>5~20分 · 健康</span>
+        <span>&gt;30分 · 偏长</span>
+      </div>
+    </div>
+    <div class="form-group">
       <label>精力状态 <span class="unit">(低 → 高)</span></label>
       <div class="slider-row">
         <span style="font-size:16px;">😩</span>
@@ -372,6 +422,23 @@ textarea.note-input:focus { border-color: var(--primary); }
     </div>
     <button class="btn-primary" id="checkinBtn">✓ 记录今日</button>
     <button class="btn-danger" id="deleteTodayBtn" style="display:none;">删除今日记录</button>
+  </div>
+
+  <!-- Zone Card -->
+  <div class="card" id="todayZoneCard" style="display:none;">
+    <div class="card-title">📊 今日定位</div>
+    <div class="zone-section">
+      <div class="zone-label">⏱️ 单次时长</div>
+      <canvas id="zoneDurationChart" class="zone-chart"></canvas>
+      <div class="zone-hint" id="zoneDurationText"></div>
+      <div class="zone-percentile" id="zoneDurationPct"></div>
+    </div>
+    <div class="zone-section" style="margin-top:14px;">
+      <div class="zone-label">📅 本周次数</div>
+      <canvas id="zoneFreqChart" class="zone-chart"></canvas>
+      <div class="zone-hint" id="zoneFreqText"></div>
+      <div class="zone-percentile" id="zoneFreqPct"></div>
+    </div>
   </div>
 
   <!-- Health Tips -->
@@ -457,9 +524,10 @@ textarea.note-input:focus { border-color: var(--primary); }
 <!-- Page: Stats -->
 <div class="page" id="pageStats">
   <div class="card">
-    <div class="stats-summary" id="statsSummary">
+    <div class="stats-summary stats-summary-4" id="statsSummary">
       <div class="summary-item"><div class="val" id="sWeek">0</div><div class="lbl">本周</div></div>
       <div class="summary-item"><div class="val" id="sMonth">0</div><div class="lbl">本月</div></div>
+      <div class="summary-item"><div class="val" id="sAvgDuration">-</div><div class="lbl">平均时长</div></div>
       <div class="summary-item"><div class="val" id="sAvgEnergy">-</div><div class="lbl">平均精力</div></div>
     </div>
     <div class="chart-title">📊 本周每日次数</div>
@@ -468,6 +536,10 @@ textarea.note-input:focus { border-color: var(--primary); }
   <div class="card">
     <div class="chart-title">📈 近4周趋势</div>
     <div class="chart-container"><canvas id="monthChart"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="chart-title">⏱️ 本周每日时长 (分钟)</div>
+    <div class="chart-container"><canvas id="durationChart"></canvas></div>
   </div>
   <div class="card">
     <div class="chart-title">🏆 数据总览</div>
@@ -664,6 +736,54 @@ function getDaysSinceLast(date) {
   return diff;
 }
 
+function getAvgDurationPerSession(logs) {
+  const entries = Object.values(logs).filter(l => l.duration != null && l.duration > 0 && l.count > 0);
+  if (entries.length === 0) return 0;
+  const total = entries.reduce((s, l) => s + (l.duration / l.count), 0);
+  return total / entries.length;
+}
+
+function getDurationDistribution(logs) {
+  const dist = { veryShort: 0, short: 0, normal: 0, long: 0, extended: 0 };
+  Object.values(logs).forEach(l => {
+    if (l.duration != null && l.duration > 0 && l.count > 0) {
+      const avg = l.duration / l.count;
+      if (avg < 2) dist.veryShort++;
+      else if (avg < 5) dist.short++;
+      else if (avg <= 20) dist.normal++;
+      else if (avg <= 30) dist.long++;
+      else dist.extended++;
+    }
+  });
+  return dist;
+}
+
+function getDurationTrendText() {
+  const data = loadData();
+  const today = new Date();
+  const weekLogs = getWeekLogs(today);
+  const weekEntries = Object.values(weekLogs).filter(l => l.duration != null && l.duration > 0 && l.count > 0);
+  if (weekEntries.length < 3) return '';
+  const weekAvg = weekEntries.reduce((s, l) => s + (l.duration / l.count), 0) / weekEntries.length;
+  const allEntries = Object.values(data.logs).filter(l => l.duration != null && l.duration > 0 && l.count > 0);
+  if (allEntries.length < 3) return '';
+  const overallAvg = allEntries.reduce((s, l) => s + (l.duration / l.count), 0) / allEntries.length;
+  const diff = weekAvg - overallAvg;
+  if (Math.abs(diff) <= 3) return '稳定';
+  return diff > 0 ? '上升' : '下降';
+}
+
+function normalCDF(x, mean, sd) {
+  const z = (x - mean) / sd;
+  const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741;
+  const a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+  const sign = z < 0 ? -1 : 1;
+  const absZ = Math.abs(z);
+  const t = 1 / (1 + p * absZ);
+  const erf = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-absZ * absZ);
+  return 0.5 * (1 + sign * erf);
+}
+
 function getRecommendation() {
   const todayKey = getTodayKey();
   const todayLog = getLog(todayKey);
@@ -783,6 +903,28 @@ function getRecommendation() {
     } else if (todayLog.mood >= 4) {
       score -= 3;
       factors.push({ level: 'ok', text: '心情不错，保持良好状态' });
+    }
+  }
+
+  // ===========================================================
+  // Factor 8: 单次时长 — 时长异常可反映潜在问题
+  // 医学依据：自慰时长 ≠ PE 诊断标准，但过短(<2min)如长期持续
+  // 可能提示条件性射精过快，过长(>30min)可能提示敏感度下降
+  // ===========================================================
+  if (todayLog && todayLog.duration != null && todayLog.duration > 0 && todayLog.count > 0) {
+    const perSession = todayLog.duration / todayLog.count;
+    if (perSession < 2) {
+      score += 10;
+      factors.push({ level: 'caution', text: `单次时长不足 2 分钟，持续过短建议关注` });
+    } else if (perSession >= 5 && perSession <= 20) {
+      score -= 3;
+      factors.push({ level: 'ok', text: `单次时长 ${Math.round(perSession)} 分钟，处于健康范围` });
+    } else if (perSession > 30) {
+      score += 8;
+      factors.push({ level: 'caution', text: `单次超过 30 分钟，长期过度延长可能导致敏感度下降` });
+    } else if (perSession > 20) {
+      score += 3;
+      factors.push({ level: 'caution', text: `单次时长约 ${Math.round(perSession)} 分钟，略高于常见范围` });
     }
   }
 
@@ -908,19 +1050,99 @@ function renderCheckin() {
     document.getElementById('urgeSlider').value = todayLog.urge || 3;
     document.getElementById('moodSlider').value = todayLog.mood || 3;
     document.getElementById('noteInput').value = todayLog.note || '';
+    document.getElementById('durationInput').value = todayLog.duration || 10;
   } else {
     document.getElementById('energySlider').value = 3;
     document.getElementById('urgeSlider').value = 3;
     document.getElementById('moodSlider').value = 3;
     document.getElementById('noteInput').value = '';
+    document.getElementById('durationInput').value = 10;
     // default count to 1
     document.querySelectorAll('.count-btn')[0].classList.add('selected');
   }
 
   updateSliderDisplay();
+  updateDurationDisplay();
 
   // Show/hide delete button
   document.getElementById('deleteTodayBtn').style.display = todayLog ? 'block' : 'none';
+
+  // Show/hide zone card
+  const zoneCard = document.getElementById('todayZoneCard');
+  if (todayLog && todayLog.count > 0) {
+    zoneCard.style.display = 'block';
+    const perSession = (todayLog.duration && todayLog.count) ? (todayLog.duration / todayLog.count) : 0;
+    const weekCount = getWeekCount(new Date());
+
+    // Duration zone
+    const durOptions = {
+      zones: [
+        { from: 0, to: 2, color: '#e8596c', label: '过快' },
+        { from: 2, to: 5, color: '#f0a840', label: '偏短' },
+        { from: 5, to: 20, color: '#4caf7d', label: '健康' },
+        { from: 20, to: 30, color: '#f0a840', label: '偏长' },
+        { from: 30, to: 40, color: '#e8596c', label: '过长' },
+      ],
+      mean: 6, sd: 2, maxX: 40, unit: 'min'
+    };
+    drawZoneChart('zoneDurationChart', Math.round(perSession * 10) / 10, durOptions);
+
+    const durHint = document.getElementById('zoneDurationText');
+    if (perSession < 2) {
+      durHint.textContent = '⏱️ 偏快区间 · 注意放松节奏，避免养成快速射精习惯';
+      durHint.className = 'zone-hint bad';
+    } else if (perSession < 5) {
+      durHint.textContent = '⏱️ 偏短区间 · 属于正常范围，注意调整呼吸可适当延长';
+      durHint.className = 'zone-hint warn';
+    } else if (perSession <= 20) {
+      durHint.textContent = '⏱️ 健康区间 · 时长适中，继续保持';
+      durHint.className = 'zone-hint good';
+    } else if (perSession <= 30) {
+      durHint.textContent = '⏱️ 偏长区间 · 偶尔无妨，长期如此注意盆底肌放松';
+      durHint.className = 'zone-hint warn';
+    } else {
+      durHint.textContent = '⏱️ 过长时间 · 建议逐步缩短，避免敏感度下降';
+      durHint.className = 'zone-hint bad';
+    }
+    const durPct = normalCDF(perSession, 6, 2) * 100;
+    document.getElementById('zoneDurationPct').textContent =
+      `你超过了 ${Math.min(99, Math.round(durPct))}% 的人`;
+
+    // Frequency zone
+    const freqOptions = {
+      zones: [
+        { from: 0, to: 1, color: '#999', label: '低频' },
+        { from: 1, to: 3, color: '#4caf7d', label: '适度' },
+        { from: 3, to: 5, color: '#f0a840', label: '偏多' },
+        { from: 5, to: 10, color: '#e8596c', label: '频繁' },
+      ],
+      mean: 2.0, sd: 1.5, maxX: 10, unit: '次'
+    };
+    drawZoneChart('zoneFreqChart', weekCount, freqOptions);
+
+    const freqHint = document.getElementById('zoneFreqText');
+    if (weekCount === 0) {
+      freqHint.textContent = '📅 本周暂无记录';
+      freqHint.className = 'zone-hint';
+    } else if (weekCount <= 1) {
+      freqHint.textContent = '📅 低频区间 · 适度释放更有利于前列腺健康';
+      freqHint.className = 'zone-hint warn';
+    } else if (weekCount <= 3) {
+      freqHint.textContent = '📅 适度区间 · 符合多数医生建议的每周1~3次';
+      freqHint.className = 'zone-hint good';
+    } else if (weekCount <= 5) {
+      freqHint.textContent = '📅 偏多区间 · 留意身体信号，如有疲劳建议减少';
+      freqHint.className = 'zone-hint warn';
+    } else {
+      freqHint.textContent = '📅 频繁区间 · 建议适当减少频率，给身体恢复时间';
+      freqHint.className = 'zone-hint bad';
+    }
+    const freqPct = normalCDF(weekCount, 2.0, 1.5) * 100;
+    document.getElementById('zoneFreqPct').textContent =
+      weekCount > 0 ? `你超过了 ${Math.min(99, Math.round(freqPct))}% 的人` : '';
+  } else {
+    zoneCard.style.display = 'none';
+  }
 }
 
 // Slider display sync
@@ -932,6 +1154,27 @@ function updateSliderDisplay() {
 document.getElementById('energySlider').addEventListener('input', updateSliderDisplay);
 document.getElementById('urgeSlider').addEventListener('input', updateSliderDisplay);
 document.getElementById('moodSlider').addEventListener('input', updateSliderDisplay);
+
+// Duration display sync
+function updateDurationDisplay() {
+  const val = parseInt(document.getElementById('durationInput').value) || 0;
+  document.getElementById('durationDisplay').textContent = val;
+}
+document.getElementById('durationInput').addEventListener('input', updateDurationDisplay);
+document.getElementById('durationMinus').addEventListener('click', () => {
+  const input = document.getElementById('durationInput');
+  let val = (parseInt(input.value) || 0) - 1;
+  if (val < 0) val = 0;
+  input.value = val;
+  updateDurationDisplay();
+});
+document.getElementById('durationPlus').addEventListener('click', () => {
+  const input = document.getElementById('durationInput');
+  let val = (parseInt(input.value) || 0) + 1;
+  if (val > 180) val = 180;
+  input.value = val;
+  updateDurationDisplay();
+});
 
 // Count selector
 document.querySelectorAll('.count-btn').forEach(btn => {
@@ -960,10 +1203,12 @@ document.getElementById('checkinBtn').addEventListener('click', () => {
   const urge = parseInt(document.getElementById('urgeSlider').value);
   const mood = parseInt(document.getElementById('moodSlider').value);
   const note = document.getElementById('noteInput').value.trim();
+  const duration = parseInt(document.getElementById('durationInput').value) || 0;
 
   const existing = data.logs[todayKey] || {};
   data.logs[todayKey] = {
     count: count,
+    duration: duration,
     energy: energy,
     urge: urge,
     mood: mood,
@@ -1026,6 +1271,7 @@ function renderHistory() {
           <span>💪 ${log.energy||'-'}</span>
           <span>🔥 ${log.urge||'-'}</span>
           <span>😊 ${log.mood||'-'}</span>
+          ${log.duration ? `<span>⏱️ ${log.duration}min</span>` : ''}
           ${log.note ? `<span>📝 ${log.note}</span>` : ''}
         </div>
       </div>
@@ -1155,6 +1401,49 @@ function getPersonalizedTips() {
   const idx = Math.abs(totalCount + maxStreak) % lifestyleTips.length;
   tips.push({ icon: '🍃', text: lifestyleTips[idx], level: 'tip' });
 
+  // ====== 9. 时长分析 ======
+  const durationLogs = Object.values(data.logs).filter(l => l.duration != null && l.duration > 0 && l.count > 0);
+  if (durationLogs.length >= 2) {
+    const avgDur = durationLogs.reduce((s, l) => s + (l.duration / l.count), 0) / durationLogs.length;
+
+    if (avgDur < 2) {
+      tips.push({ icon: '⚡', text: `平均每次约 ${avgDur.toFixed(1)} 分钟，偏短。注意：自慰时长不等同于临床早泄诊断（后者基于伴侣性行为），但如果持续过短且伴有担忧，可咨询男科医生。`, level: 'warn' });
+    } else if (avgDur < 5) {
+      tips.push({ icon: '⏱️', text: `平均每次约 ${avgDur.toFixed(1)} 分钟，在正常范围内。2025 年研究显示一般手淫时长为 6.0±2.0 分钟（n=24）。`, level: 'info' });
+    } else if (avgDur <= 20) {
+      tips.push({ icon: '✅', text: `平均每次约 ${avgDur.toFixed(1)} 分钟，处于健康时长区间（5～20 分钟）。中医建议 15～20 分钟为宜，兼顾身心放松。`, level: 'good' });
+    } else if (avgDur <= 30) {
+      tips.push({ icon: '⏳', text: `平均每次约 ${avgDur.toFixed(1)} 分钟，偏长。偶尔延长时间问题不大，但长期超过 30 分钟可能导致盆底肌紧张和敏感度下降。`, level: 'info' });
+    } else {
+      tips.push({ icon: '🔍', text: `平均每次约 ${avgDur.toFixed(1)} 分钟。经常超过 30 分钟（尤其是刻意延长）可能导致生殖器感觉减退和延迟射精倾向，建议逐步缩短时长。`, level: 'warn' });
+    }
+
+    // 时长趋势（本周 vs 整体）
+    const weekLogsForDuration = getWeekLogs(today);
+    const weekDurEntries = Object.values(weekLogsForDuration).filter(l => l.duration != null && l.duration > 0 && l.count > 0);
+    if (weekDurEntries.length >= 3) {
+      const weekAvg = weekDurEntries.reduce((s, l) => s + (l.duration / l.count), 0) / weekDurEntries.length;
+      const diff = weekAvg - avgDur;
+      if (Math.abs(diff) > 3) {
+        tips.push({
+          icon: diff > 0 ? '📈' : '📉',
+          text: `本周平均时长 ${weekAvg.toFixed(1)} 分钟，较整体${diff > 0 ? '增加' : '减少'}了 ${Math.abs(diff).toFixed(1)} 分钟。${diff > 0 ? '注意是否在逐渐延长单次时长' : '回归到更高效的节奏'}。`,
+          level: 'info'
+        });
+      }
+    }
+
+    // 时长极端值提醒
+    const distForTips = getDurationDistribution(data.logs);
+    const totalForDist = Object.values(distForTips).reduce((s, v) => s + v, 0);
+    if (totalForDist >= 5) {
+      const extremeRatio = (distForTips.veryShort + distForTips.extended) / totalForDist;
+      if (extremeRatio > 0.3) {
+        tips.push({ icon: '📊', text: `时长极端（<2分 或 >30分）的比例较高（${(extremeRatio*100).toFixed(0)}%）。考虑是否有意识控制时长的习惯，或是否存在敏感度变化。`, level: 'warn' });
+      }
+    }
+  }
+
   return tips;
 }
 function renderStats() {
@@ -1174,6 +1463,19 @@ function renderStats() {
     : '-';
   document.getElementById('sAvgEnergy').textContent = avgEnergy;
 
+  // Duration stats
+  const durationEntries = Object.values(allLogs).filter(l => l.duration != null && l.duration > 0 && l.count > 0);
+  const avgDurationPerSession = durationEntries.length > 0
+    ? (durationEntries.reduce((s, l) => s + (l.duration / l.count), 0) / durationEntries.length).toFixed(1)
+    : '-';
+  document.getElementById('sAvgDuration').textContent = avgDurationPerSession;
+
+  const dist = getDurationDistribution(allLogs);
+  const totalDurSessions = Object.values(dist).reduce((s, v) => s + v, 0);
+  const durationDistText = totalDurSessions > 0
+    ? `<2分 ${dist.veryShort}次 · 2-5分 ${dist.short}次 · 5-20分 ${dist.normal}次 · 20-30分 ${dist.long}次 · >30分 ${dist.extended}次`
+    : '暂无时长数据';
+
   // Stats detail
   const totalDays = Object.keys(allLogs).length;
   const totalCount = Object.values(allLogs).reduce((s, l) => s + (l.count || 0), 0);
@@ -1184,6 +1486,8 @@ function renderStats() {
   document.getElementById('statsDetail').innerHTML = `
     <li><span class="dot dot-ok"></span>累计打卡天数：${totalDays} 天</li>
     <li><span class="dot dot-ok"></span>累计次数：${totalCount} 次</li>
+    <li><span class="dot dot-ok"></span>平均单次时长：${avgDurationPerSession} 分钟</li>
+    <li><span class="dot dot-caution"></span>时长分布：${durationDistText}</li>
     <li><span class="dot dot-caution"></span>当前连续：${streak} 天</li>
     <li><span class="dot dot-caution"></span>最长连续：${maxStreak} 天</li>
     <li><span class="dot dot-ok"></span>日均次数：${avgDaily} 次</li>
@@ -1192,6 +1496,7 @@ function renderStats() {
   // Draw charts
   drawWeekChart(weekLogs);
   drawMonthChart(today);
+  drawDurationChart(weekLogs);
 
   // Personalized tips
   const tips = getPersonalizedTips();
@@ -1386,6 +1691,216 @@ function drawMonthChart(today) {
   });
 }
 
+function drawDurationChart(weekLogs) {
+  const canvas = document.getElementById('durationChart');
+  const parent = canvas.parentElement;
+  canvas.width = parent.clientWidth * 2;
+  canvas.height = parent.clientHeight * 2;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  const dpr = 2;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const today = new Date();
+  const { start } = getWeekRange(today);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const key = getDateKey(d);
+    days.push({
+      label: ['一','二','三','四','五','六','日'][i],
+      duration: (weekLogs[key] && weekLogs[key].duration) || 0,
+      full: key
+    });
+  }
+
+  const maxVal = Math.max(...days.map(d => d.duration), 10);
+  const padding = { top: 20 * dpr, bottom: 30 * dpr, left: 10 * dpr, right: 10 * dpr };
+  const chartW = w - padding.left - padding.right;
+  const chartH = h - padding.top - padding.bottom;
+  const barWidth = chartW / 7 * 0.55;
+  const gap = chartW / 7;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  days.forEach((day, i) => {
+    const x = padding.left + gap * i + gap / 2;
+    const barH = (day.duration / maxVal) * chartH;
+    const barX = x - barWidth / 2;
+    const barY = padding.top + chartH - barH;
+
+    const gradient = ctx.createLinearGradient(barX, barY, barX, padding.top + chartH);
+    if (day.duration === 0) {
+      gradient.addColorStop(0, '#e8e8f0');
+      gradient.addColorStop(1, '#d0d0e0');
+    } else {
+      gradient.addColorStop(0, '#f0a840');
+      gradient.addColorStop(1, '#e8942e');
+    }
+    ctx.fillStyle = gradient;
+
+    const radius = 4 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(barX + radius, barY);
+    ctx.lineTo(barX + barWidth - radius, barY);
+    ctx.quadraticCurveTo(barX + barWidth, barY, barX + barWidth, barY + radius);
+    ctx.lineTo(barX + barWidth, barY + barH);
+    ctx.lineTo(barX, barY + barH);
+    ctx.lineTo(barX, barY + radius);
+    ctx.quadraticCurveTo(barX, barY, barX + radius, barY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = day.duration > 0 ? '#e8942e' : '#999';
+    ctx.font = `${12 * dpr}px -apple-system, sans-serif`;
+    ctx.fillText(day.duration > 0 ? day.duration + '\'' : '', x, barY - 10 * dpr);
+
+    ctx.fillStyle = '#666680';
+    ctx.font = `${11 * dpr}px -apple-system, sans-serif`;
+    ctx.fillText(day.label, x, padding.top + chartH + 18 * dpr);
+  });
+}
+
+function drawZoneChart(canvasId, value, options) {
+  const { zones, mean, sd, maxX, unit } = options;
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const parent = canvas.parentElement;
+  const dpr = 2;
+  canvas.width = parent.clientWidth * dpr;
+  canvas.height = 100 * dpr;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const padding = { top: 18 * dpr, bottom: 22 * dpr, left: 10 * dpr, right: 10 * dpr };
+  const chartW = w - padding.left - padding.right;
+  const chartH = h - padding.top - padding.bottom;
+  const barY = padding.top + chartH * 0.55;
+  const barH = 10 * dpr;
+  const curveTop = padding.top;
+  const curveH = chartH * 0.5;
+
+  function toX(val) { return padding.left + (val / maxX) * chartW; }
+
+  // 1. Draw bell curve fill
+  const peak = 1 / (sd * Math.sqrt(2 * Math.PI));
+  ctx.beginPath();
+  ctx.moveTo(toX(0), barY);
+  for (let x = 0; x <= maxX * 100; x++) {
+    const val = x / 100;
+    const pdf = (1 / (sd * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((val - mean) / sd) ** 2);
+    const normY = barY - (pdf / peak) * curveH;
+    ctx.lineTo(toX(val), normY);
+  }
+  ctx.lineTo(toX(maxX), barY);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(91, 106, 191, 0.08)';
+  ctx.fill();
+
+  // 2. Draw curve outline
+  ctx.beginPath();
+  for (let x = 0; x <= maxX * 100; x++) {
+    const val = x / 100;
+    const pdf = (1 / (sd * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((val - mean) / sd) ** 2);
+    const normY = barY - (pdf / peak) * curveH;
+    if (x === 0) ctx.moveTo(toX(val), normY);
+    else ctx.lineTo(toX(val), normY);
+  }
+  ctx.strokeStyle = 'rgba(91, 106, 191, 0.25)';
+  ctx.lineWidth = 1.5 * dpr;
+  ctx.stroke();
+
+  // 3. Draw colored zone bar
+  const radius = 4 * dpr;
+  zones.forEach((zone, i) => {
+    const x1 = toX(Math.max(zone.from, 0));
+    const x2 = toX(Math.min(zone.to, maxX));
+    if (x2 <= x1) return;
+    ctx.fillStyle = zone.color;
+    if (i === 0) {
+      // First zone: rounded left corners
+      ctx.beginPath();
+      ctx.moveTo(x1 + radius, barY);
+      ctx.lineTo(x2, barY);
+      ctx.lineTo(x2, barY + barH);
+      ctx.lineTo(x1 + radius, barY + barH);
+      ctx.quadraticCurveTo(x1, barY + barH, x1, barY + barH - radius);
+      ctx.lineTo(x1, barY + radius);
+      ctx.quadraticCurveTo(x1, barY, x1 + radius, barY);
+      ctx.closePath();
+      ctx.fill();
+    } else if (i === zones.length - 1) {
+      // Last zone: rounded right corners
+      ctx.beginPath();
+      ctx.moveTo(x1, barY);
+      ctx.lineTo(x2 - radius, barY);
+      ctx.quadraticCurveTo(x2, barY, x2, barY + radius);
+      ctx.lineTo(x2, barY + barH - radius);
+      ctx.quadraticCurveTo(x2, barY + barH, x2 - radius, barY + barH);
+      ctx.lineTo(x1, barY + barH);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillRect(x1, barY, x2 - x1, barH);
+    }
+
+    // Zone label
+    if (x2 - x1 > 30 * dpr) {
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold ${9 * dpr}px -apple-system, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(zone.label, (x1 + x2) / 2, barY + barH / 2);
+    }
+  });
+
+  // 4. Draw value marker
+  if (value >= 0 && value <= maxX) {
+    const mx = toX(value);
+    const markerTop = barY + barH + 6 * dpr;
+    ctx.fillStyle = '#e8596c';
+    ctx.beginPath();
+    ctx.moveTo(mx, markerTop);
+    ctx.lineTo(mx - 5 * dpr, markerTop + 10 * dpr);
+    ctx.lineTo(mx + 5 * dpr, markerTop + 10 * dpr);
+    ctx.closePath();
+    ctx.fill();
+
+    // Value text
+    ctx.fillStyle = '#e8596c';
+    ctx.font = `bold ${11 * dpr}px -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`${value}${unit}`, mx, markerTop + 12 * dpr);
+
+    // Vertical dashed line
+    ctx.setLineDash([3 * dpr, 3 * dpr]);
+    ctx.strokeStyle = 'rgba(232, 89, 108, 0.3)';
+    ctx.lineWidth = 1 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(mx, padding.top);
+    ctx.lineTo(mx, barY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 5. Axis labels
+  ctx.fillStyle = '#999';
+  ctx.font = `${10 * dpr}px -apple-system, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('0', padding.left, barY + barH + 4 * dpr);
+  ctx.textAlign = 'right';
+  ctx.fillText(`${maxX}${unit}`, w - padding.right, barY + barH + 4 * dpr);
+}
+
 // ============================================================
 // RESET
 // ============================================================
@@ -1423,7 +1938,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-console.log('🏥 健康自检 v1.1 — 基于医学证据优化算法 + 健康知识');
+console.log('🏥 健康自检 v1.4 — 波形图增加超多少人百分比');
 
 // Register service worker for offline support
 if ('serviceWorker' in navigator) {
