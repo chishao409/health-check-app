@@ -1,0 +1,10 @@
+{
+  "name": "健康自检",
+  "short_name": "健康自检",
+  "description": "科学判断今日是否适宜，记录你的健康数据",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#f0f2f5",
+  "theme_color": "#1a1a2e",
+  "orientation": "portrait"
+}
